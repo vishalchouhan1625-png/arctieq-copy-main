@@ -1,0 +1,101 @@
+services:
+  # PostgreSQL Database
+  db:
+    image: postgres:15-alpine
+    container_name: arciteq-db
+    environment:
+      - POSTGRES_DB=arciteq
+      - POSTGRES_USER=arciteq
+      - POSTGRES_PASSWORD=arciteq_dev_password
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - arciteq-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arciteq"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache for Rate Limiting
+  redis:
+    image: redis:7-alpine
+    container_name: arciteq-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - arciteq-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redis-data:/data
+
+  # Backend API Service
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: arciteq-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - FLASK_ENV=production
+      - FLASK_DEBUG=False
+      - HOST=0.0.0.0
+      - PORT=8000
+      - CORS_ORIGINS=http://localhost:3000,http://localhost:80,http://frontend:80
+      - DATABASE_URL=postgresql://arciteq:arciteq_dev_password@db:5432/arciteq
+      - REDIS_URL=redis://redis:6379/0
+    volumes:
+      - ./backend:/app
+      - /app/__pycache__
+    networks:
+      - arciteq-network
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Frontend Service (Production UI)
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: arciteq-frontend
+    ports:
+      - "3001:80"
+    depends_on:
+      - backend
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    networks:
+      - arciteq-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  arciteq-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
+  backend-data:
